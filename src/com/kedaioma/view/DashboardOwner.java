@@ -1,11 +1,16 @@
-package form;
+package com.kedaioma.view;
 
-import Database.DBConnection;
-import Login.Login;
+import com.kedaioma.dao.DaoException;
+import com.kedaioma.dao.LaporanDao;
+import com.kedaioma.dao.TransaksiDao;
+import com.kedaioma.model.MenuTerlaris;
+import com.kedaioma.model.Pengguna;
+import com.kedaioma.model.RingkasanPenjualan;
+import com.kedaioma.model.Transaksi;
+import com.kedaioma.util.Format;
 import java.awt.*;
 import java.awt.event.*;
 import java.awt.print.PrinterException;
-import java.sql.*;
 import java.time.LocalDate;
 import java.util.LinkedHashMap;
 import javax.swing.*;
@@ -18,17 +23,16 @@ public class DashboardOwner extends JFrame {
     private final JPanel pages = new JPanel(layout);
     private final LinkedHashMap<String, JButton> menu = new LinkedHashMap<>();
     private final String namaOwner;
+    private final TransaksiDao transaksiDao = new TransaksiDao();
+    private final LaporanDao laporanDao = new LaporanDao();
     private JTable tabelRiwayat, tabelHarian, tabelBulanan, tabelTerlaris;
     private JTextField cariRiwayat, tanggalHarian, tahunBulanan;
     private JComboBox<String> bulanBulanan;
     private JLabel ringkasanHarian, ringkasanBulanan;
 
-    public DashboardOwner() {
-        this("Pemilik");
-    }
-
-    public DashboardOwner(String namaOwner) {
-        this.namaOwner = namaOwner == null || namaOwner.isBlank() ? "Pemilik" : namaOwner;
+    public DashboardOwner(Pengguna pengguna) {
+        String nama = pengguna == null ? null : pengguna.getNamaLengkap();
+        this.namaOwner = nama == null || nama.isBlank() ? "Pemilik" : nama;
         setTitle("Kedai Oma | Dashboard Owner");
         setDefaultCloseOperation(EXIT_ON_CLOSE);
         setSize(1100, 700);
@@ -256,40 +260,25 @@ public class DashboardOwner extends JFrame {
 
     private void muatRiwayat() {
         DefaultTableModel m = kosongkan(tabelRiwayat);
-        String q = cariRiwayat.getText().trim();
-        String sql = "SELECT t.id_transaksi, DATE_FORMAT(t.tanggal,'%Y-%m-%d') tanggal, "
-                + "COALESCE(p.nama_lengkap,'-') kasir,t.total,t.metode_pembayaran "
-                + "FROM transaksi t LEFT JOIN pengguna p ON p.id_pengguna=t.id_pengguna "
-                + "WHERE (?='' OR t.id_transaksi LIKE ? OR p.nama_lengkap LIKE ?) ORDER BY t.tanggal DESC";
-        try (Connection c = DBConnection.getConnection(); PreparedStatement ps = c.prepareStatement(sql)) {
-            ps.setString(1, q);
-            ps.setString(2, "%" + q + "%");
-            ps.setString(3, "%" + q + "%");
-            try (ResultSet rs = ps.executeQuery()) {
-                while (rs.next())
-                    m.addRow(new Object[] { rs.getString("id_transaksi"), rs.getString("tanggal"),
-                            rs.getString("kasir"), rupiah(rs.getLong("total")),
-                            rs.getString("metode_pembayaran") });
-            }
-        } catch (SQLException e) {
+        try {
+            for (Transaksi t : transaksiDao.riwayat(cariRiwayat.getText().trim(), "", ""))
+                m.addRow(new Object[] { t.getIdTransaksi(), t.getTanggal().toString(), t.getNamaKasir(),
+                        rupiah(t.getTotal()), t.getMetode() });
+        } catch (DaoException e) {
             errorDb(e);
         }
     }
 
     private void muatLaporanHarian() {
         DefaultTableModel m = kosongkan(tabelHarian);
-        String sql = "SELECT DATE(tanggal) periode,COUNT(*) jumlah,COALESCE(SUM(total),0) total "
-                + "FROM transaksi WHERE DATE(tanggal)=? GROUP BY DATE(tanggal)";
-        try (Connection c = DBConnection.getConnection(); PreparedStatement ps = c.prepareStatement(sql)) {
-            ps.setDate(1, java.sql.Date.valueOf(tanggalHarian.getText().trim()));
+        try {
+            RingkasanPenjualan r = laporanDao.ringkasanHarian(LocalDate.parse(tanggalHarian.getText().trim()));
             long total = 0;
             int jumlah = 0;
-            try (ResultSet rs = ps.executeQuery()) {
-                while (rs.next()) {
-                    jumlah = rs.getInt("jumlah");
-                    total = rs.getLong("total");
-                    m.addRow(new Object[] { rs.getString("periode"), jumlah, rupiah(total) });
-                }
+            if (r != null) {
+                jumlah = r.getJumlah();
+                total = r.getTotal();
+                m.addRow(new Object[] { r.getPeriode(), jumlah, rupiah(total) });
             }
             ringkasanHarian.setText("Jumlah transaksi: " + jumlah + "     Total penjualan: " + rupiah(total));
         } catch (Exception e) {
@@ -302,22 +291,11 @@ public class DashboardOwner extends JFrame {
         DefaultTableModel m = kosongkan(tabelBulanan);
         try {
             int tahun = Integer.parseInt(tahunBulanan.getText().trim());
-            String sql = "SELECT COUNT(*) jumlah,COALESCE(SUM(total),0) total FROM transaksi "
-                    + "WHERE YEAR(tanggal)=? AND MONTH(tanggal)=?";
-            try (Connection c = DBConnection.getConnection(); PreparedStatement ps = c.prepareStatement(sql)) {
-                ps.setInt(1, tahun);
-                ps.setInt(2, bulanBulanan.getSelectedIndex() + 1);
-                long total = 0;
-                int jumlah = 0;
-                try (ResultSet rs = ps.executeQuery()) {
-                    if (rs.next()) {
-                        jumlah = rs.getInt("jumlah");
-                        total = rs.getLong("total");
-                    }
-                }
-                m.addRow(new Object[] { bulanBulanan.getSelectedItem() + " " + tahun, jumlah, rupiah(total) });
-                ringkasanBulanan.setText("Jumlah transaksi: " + jumlah + "     Total penjualan: " + rupiah(total));
-            }
+            RingkasanPenjualan r = laporanDao.ringkasanBulanan(tahun, bulanBulanan.getSelectedIndex() + 1);
+            m.addRow(new Object[] { bulanBulanan.getSelectedItem() + " " + tahun, r.getJumlah(),
+                    rupiah(r.getTotal()) });
+            ringkasanBulanan.setText(
+                    "Jumlah transaksi: " + r.getJumlah() + "     Total penjualan: " + rupiah(r.getTotal()));
         } catch (Exception e) {
             JOptionPane.showMessageDialog(this, "Tahun tidak valid atau database bermasalah:\n" + e.getMessage(),
                     "Laporan", JOptionPane.ERROR_MESSAGE);
@@ -326,23 +304,17 @@ public class DashboardOwner extends JFrame {
 
     private void muatMenuTerlaris() {
         DefaultTableModel m = kosongkan(tabelTerlaris);
-        String sql = "SELECT m.nama_menu,SUM(d.jumlah) terjual,SUM(d.subtotal) pendapatan "
-                + "FROM detail_transaksi d JOIN menu m ON m.id_menu=d.id_menu "
-                + "GROUP BY m.id_menu,m.nama_menu ORDER BY terjual DESC LIMIT 10";
-        try (Connection c = DBConnection.getConnection();
-                PreparedStatement ps = c.prepareStatement(sql);
-                ResultSet rs = ps.executeQuery()) {
+        try {
             int rank = 1;
-            while (rs.next())
-                m.addRow(new Object[] { rank++, rs.getString("nama_menu"), rs.getInt("terjual"),
-                        rupiah(rs.getLong("pendapatan")) });
-        } catch (SQLException e) {
+            for (MenuTerlaris t : laporanDao.menuTerlaris(10))
+                m.addRow(new Object[] { rank++, t.getNamaMenu(), t.getTerjual(), rupiah(t.getPendapatan()) });
+        } catch (DaoException e) {
             errorDb(e);
         }
     }
 
     private String rupiah(long n) {
-        return "Rp" + String.format("%,d", n);
+        return Format.rupiah(n);
     }
 
     private void errorDb(Exception e) {

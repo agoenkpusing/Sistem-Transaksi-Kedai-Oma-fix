@@ -1,4 +1,4 @@
-package form;
+package com.kedaioma.view;
 
 import java.awt.*;
 import javax.swing.*;

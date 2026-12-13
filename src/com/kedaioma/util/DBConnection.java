@@ -1,4 +1,4 @@
-package Database;
+package com.kedaioma.util;
 
 import java.sql.Connection;
 import java.sql.DriverManager;

@@ -1,12 +1,17 @@
-package form;
+package com.kedaioma.view;
 
-import Database.DBConnection;
-import Login.Login;
+import com.kedaioma.dao.DaoException;
+import com.kedaioma.dao.MenuDao;
+import com.kedaioma.dao.TransaksiDao;
+import com.kedaioma.model.DetailTransaksi;
+import com.kedaioma.model.Menu;
+import com.kedaioma.model.Pengguna;
+import com.kedaioma.model.Transaksi;
+import com.kedaioma.util.Format;
 import java.awt.*;
 import java.awt.event.*;
 import java.awt.image.BufferedImage;
 import java.io.File;
-import java.sql.*;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -49,6 +54,9 @@ public class FormTransaksiKedai extends JFrame {
     private final ArrayList<Produk> pesanan = new ArrayList<>();
     private final HashMap<String, ImageIcon> cacheGambar = new HashMap<>();
 
+    private final MenuDao menuDao = new MenuDao();
+    private final TransaksiDao transaksiDao = new TransaksiDao();
+    private final Pengguna pengguna;
     private final String kasir;
     private String idTransaksi = String.valueOf(System.currentTimeMillis() / 1000);
     private String filter = "Semua";
@@ -63,11 +71,9 @@ public class FormTransaksiKedai extends JFrame {
     private Tombol btnTunai, btnQris, btnBayar;
     private DefaultTableModel model;
 
-    public FormTransaksiKedai() {
-        this("Kasir");
-    }
-
-    public FormTransaksiKedai(String namaKasir) {
+    public FormTransaksiKedai(Pengguna pengguna) {
+        this.pengguna = pengguna;
+        String namaKasir = pengguna == null ? null : pengguna.getNamaLengkap();
         kasir = namaKasir == null || namaKasir.trim().isEmpty() ? "Kasir" : namaKasir.trim();
         setTitle("Sistem Transaksi Kedai Oma");
         setSize(1200, 700);
@@ -375,22 +381,19 @@ public class FormTransaksiKedai extends JFrame {
         renderPesanan();
     }
 
-    // ================= DATABASE =================
+    // ================= DATA =================
     private void muatMenu() {
-        String sql = "SELECT id_menu, nama_menu, kategori, jenis_menu, harga FROM menu ORDER BY nama_menu";
-        try (Connection conn = DBConnection.getConnection();
-                PreparedStatement ps = conn.prepareStatement(sql);
-                ResultSet rs = ps.executeQuery()) {
-            while (rs.next()) {
+        try {
+            for (Menu menu : menuDao.semuaUrutNama()) {
                 Produk m = new Produk();
-                m.id = rs.getInt("id_menu");
-                m.nama = rs.getString("nama_menu");
-                m.kategori = rs.getString("kategori");
-                m.jenis = rs.getString("jenis_menu");
-                m.harga = rs.getInt("harga");
+                m.id = menu.getIdMenu();
+                m.nama = menu.getNamaMenu();
+                m.kategori = menu.getKategori();
+                m.jenis = menu.getJenisMenu();
+                m.harga = menu.getHarga();
                 daftarMenu.add(m);
             }
-        } catch (SQLException e) {
+        } catch (DaoException e) {
             pesan("Gagal mengambil data menu:\n" + e.getMessage());
         }
         tampilKategori();
@@ -416,51 +419,23 @@ public class FormTransaksiKedai extends JFrame {
         if (!yakin("Simpan transaksi dengan total " + rp(total) + "?"))
             return;
 
-        try (Connection conn = DBConnection.getConnection()) {
-            conn.setAutoCommit(false);
-            try {
-                int idPengguna;
-                try (PreparedStatement ps = conn.prepareStatement(
-                        "SELECT id_pengguna FROM pengguna WHERE nama_lengkap = ? OR username = ? LIMIT 1")) {
-                    ps.setString(1, kasir);
-                    ps.setString(2, kasir);
-                    try (ResultSet rs = ps.executeQuery()) {
-                        if (!rs.next())
-                            throw new SQLException("Nama kasir tidak ditemukan di tabel pengguna.");
-                        idPengguna = rs.getInt(1);
-                    }
-                }
-                try (PreparedStatement ps = conn.prepareStatement("INSERT INTO transaksi "
-                        + "(id_transaksi, tanggal, total, metode_pembayaran, id_pengguna) VALUES (?, ?, ?, ?, ?)")) {
-                    ps.setString(1, idTransaksi);
-                    ps.setDate(2, java.sql.Date.valueOf(LocalDate.now()));
-                    ps.setInt(3, total);
-                    ps.setString(4, metode);
-                    ps.setInt(5, idPengguna);
-                    ps.executeUpdate();
-                }
-                try (PreparedStatement ps = conn.prepareStatement("INSERT INTO detail_transaksi "
-                        + "(id_transaksi, id_menu, jumlah, harga_satuan, subtotal) VALUES (?, ?, ?, ?, ?)")) {
-                    for (Produk p : pesanan) {
-                        ps.setString(1, idTransaksi);
-                        ps.setInt(2, p.id);
-                        ps.setInt(3, p.jumlah);
-                        ps.setInt(4, p.harga);
-                        ps.setInt(5, p.harga * p.jumlah);
-                        ps.addBatch();
-                    }
-                    ps.executeBatch();
-                }
-                conn.commit();
-                pesan("Transaksi berhasil disimpan!\nID: " + idTransaksi + "\nTotal: " + rp(total)
-                        + "\nKembalian: " + rp(bayar - total));
-                resetForm();
-            } catch (SQLException e) {
-                conn.rollback();
-                pesan("Transaksi gagal disimpan:\n" + e.getMessage());
-            }
-        } catch (SQLException e) {
-            pesan("Koneksi database bermasalah:\n" + e.getMessage());
+        Transaksi t = new Transaksi();
+        t.setIdTransaksi(idTransaksi);
+        t.setTanggal(LocalDate.now());
+        t.setTotal(total);
+        t.setMetode(metode);
+        t.setIdPengguna(pengguna == null ? 0 : pengguna.getIdPengguna());
+        t.setNamaKasir(kasir);
+        for (Produk p : pesanan)
+            t.getDetail().add(new DetailTransaksi(p.id, p.jumlah, p.harga));
+
+        try {
+            transaksiDao.simpan(t);
+            pesan("Transaksi berhasil disimpan!\nID: " + idTransaksi + "\nTotal: " + rp(total)
+                    + "\nKembalian: " + rp(bayar - total));
+            resetForm();
+        } catch (DaoException e) {
+            pesan(e.getMessage());
         }
     }
 
@@ -529,37 +504,23 @@ public class FormTransaksiKedai extends JFrame {
 
     private void muatRiwayat() {
         model.setRowCount(0);
-        String cari = txtCariRiwayat.getText().trim();
-        String dari = txtDari.getText().trim();
-        String sampai = txtSampai.getText().trim();
-        String sql = "SELECT t.id_transaksi, DATE_FORMAT(t.tanggal,'%Y-%m-%d') AS tanggal, "
-                + "COALESCE(p.nama_lengkap,'-') AS kasir, t.total, t.metode_pembayaran "
-                + "FROM transaksi t LEFT JOIN pengguna p ON p.id_pengguna=t.id_pengguna "
-                + "WHERE (?='' OR t.id_transaksi LIKE ? OR p.nama_lengkap LIKE ?) "
-                + "AND (?='' OR DATE(t.tanggal)>=?) AND (?='' OR DATE(t.tanggal)<=?) "
-                + "ORDER BY t.tanggal DESC";
         long jumlah = 0;
-        try (Connection conn = DBConnection.getConnection();
-                PreparedStatement ps = conn.prepareStatement(sql)) {
-            String[] nilai = { cari, "%" + cari + "%", "%" + cari + "%", dari, dari, sampai, sampai };
-            for (int i = 0; i < nilai.length; i++)
-                ps.setString(i + 1, nilai[i]);
-            try (ResultSet rs = ps.executeQuery()) {
-                while (rs.next()) {
-                    jumlah += rs.getInt("total");
-                    model.addRow(new Object[] { rs.getString("id_transaksi"), rs.getString("tanggal"),
-                            rs.getString("kasir"), rp(rs.getInt("total")), rs.getString("metode_pembayaran") });
-                }
+        try {
+            for (Transaksi t : transaksiDao.riwayat(txtCariRiwayat.getText().trim(), txtDari.getText().trim(),
+                    txtSampai.getText().trim())) {
+                jumlah += t.getTotal();
+                model.addRow(new Object[] { t.getIdTransaksi(), t.getTanggal().toString(), t.getNamaKasir(),
+                        rp(t.getTotal()), t.getMetode() });
             }
-        } catch (SQLException e) {
+        } catch (DaoException e) {
             pesan("Gagal memuat riwayat:\n" + e.getMessage());
         }
         lblRingkasan.setText(model.getRowCount() + " transaksi  |  Total Rp" + String.format("%,d", jumlah));
     }
 
     // ================= HELPER =================
-    private static String rp(int nilai) {
-        return "Rp" + String.format("%,d", nilai);
+    private static String rp(long nilai) {
+        return Format.rupiah(nilai);
     }
 
     private void pesan(String teks) {
@@ -727,7 +688,4 @@ public class FormTransaksiKedai extends JFrame {
         }
     }
 
-    public static void main(String[] args) {
-        SwingUtilities.invokeLater(() -> new FormTransaksiKedai().setVisible(true));
-    }
 }

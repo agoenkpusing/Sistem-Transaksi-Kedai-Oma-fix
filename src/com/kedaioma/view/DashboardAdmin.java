@@ -1,14 +1,19 @@
-package form;
+package com.kedaioma.view;
 
-import Database.DBConnection;
+import com.kedaioma.dao.DaoException;
+import com.kedaioma.dao.MenuDao;
+import com.kedaioma.dao.PenggunaDao;
+import com.kedaioma.model.Menu;
+import com.kedaioma.model.Pengguna;
 import java.awt.*;
 import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
 import java.awt.event.KeyEvent;
-import java.sql.*;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.LinkedHashMap;
 import javax.swing.*;
 import javax.swing.border.Border;
@@ -41,11 +46,8 @@ public class DashboardAdmin extends JFrame {
     private final LinkedHashMap<String, Tombol> navigasi = new LinkedHashMap<>();
     private final String nama;
 
-    public DashboardAdmin() {
-        this("Administrator");
-    }
-
-    public DashboardAdmin(String namaAdmin) {
+    public DashboardAdmin(Pengguna pengguna) {
+        String namaAdmin = pengguna == null ? null : pengguna.getNamaLengkap();
         nama = namaAdmin == null || namaAdmin.isBlank() ? "Administrator" : namaAdmin;
         setTitle("Kedai Oma | Dashboard Admin");
         setDefaultCloseOperation(EXIT_ON_CLOSE);
@@ -60,11 +62,9 @@ public class DashboardAdmin extends JFrame {
 
         pages.add(homePage(), "home");
         pages.add(dataPage("Kelola Pengguna", "Tambah, ubah, hapus, dan lihat data pengguna.", "Pengguna",
-                "pengguna", new String[] { "id_pengguna", "nama_lengkap", "username", "peran" },
-                "ID", "Nama Lengkap", "Username", "Peran"), "users");
+                new SumberPengguna(), "ID", "Nama Lengkap", "Username", "Peran"), "users");
         pages.add(dataPage("Kelola Data Menu", "Kelola daftar menu dan harga produk.", "Menu",
-                "menu", new String[] { "id_menu", "nama_menu", "kategori", "jenis_menu", "harga" },
-                "ID", "Nama Menu", "Kategori", "Jenis", "Harga"), "menus");
+                new SumberMenu(), "ID", "Nama Menu", "Kategori", "Jenis", "Harga"), "menus");
 
         setContentPane(root);
         showPage("home");
@@ -151,9 +151,126 @@ public class DashboardAdmin extends JFrame {
         return k;
     }
 
-    private JPanel dataPage(String judul, String keterangan, String objek, String db, String[] kolom,
+    /** Penghubung halaman data generik dengan DAO dan model tertentu. */
+    private interface Sumber<T> {
+        List<T> muat();
+
+        Object[] baris(T t);
+
+        /** Nama isian pada dialog tambah/ubah, berurutan. */
+        String[] field();
+
+        Map<String, String> nilai(T t);
+
+        /** Membentuk objek model dari isian dialog; lama == null berarti tambah. */
+        T bentuk(Map<String, String> isi, T lama);
+
+        void tambah(T t);
+
+        void ubah(T t);
+
+        void hapus(T t);
+    }
+
+    private static class SumberPengguna implements Sumber<Pengguna> {
+        private final PenggunaDao dao = new PenggunaDao();
+
+        public List<Pengguna> muat() {
+            return dao.semua();
+        }
+
+        public Object[] baris(Pengguna p) {
+            return new Object[] { p.getIdPengguna(), p.getNamaLengkap(), p.getUsername(), p.getPeran() };
+        }
+
+        public String[] field() {
+            return new String[] { "nama_lengkap", "username", "peran", "password" };
+        }
+
+        public Map<String, String> nilai(Pengguna p) {
+            Map<String, String> m = new HashMap<>();
+            m.put("nama_lengkap", p.getNamaLengkap());
+            m.put("username", p.getUsername());
+            m.put("peran", p.getPeran());
+            return m;
+        }
+
+        public Pengguna bentuk(Map<String, String> isi, Pengguna lama) {
+            Pengguna p = new Pengguna();
+            if (lama != null)
+                p.setIdPengguna(lama.getIdPengguna());
+            p.setNamaLengkap(isi.get("nama_lengkap"));
+            p.setUsername(isi.get("username"));
+            p.setPeran(isi.get("peran"));
+            p.setPasswordHash(isi.get("password")); // null bila dikosongkan saat ubah
+            return p;
+        }
+
+        public void tambah(Pengguna p) {
+            dao.tambah(p);
+        }
+
+        public void ubah(Pengguna p) {
+            dao.ubah(p);
+        }
+
+        public void hapus(Pengguna p) {
+            dao.hapus(p.getIdPengguna());
+        }
+    }
+
+    private static class SumberMenu implements Sumber<Menu> {
+        private final MenuDao dao = new MenuDao();
+
+        public List<Menu> muat() {
+            return dao.semua();
+        }
+
+        public Object[] baris(Menu m) {
+            return new Object[] { m.getIdMenu(), m.getNamaMenu(), m.getKategori(), m.getJenisMenu(), m.getHarga() };
+        }
+
+        public String[] field() {
+            return new String[] { "nama_menu", "kategori", "jenis_menu", "harga" };
+        }
+
+        public Map<String, String> nilai(Menu m) {
+            Map<String, String> v = new HashMap<>();
+            v.put("nama_menu", m.getNamaMenu());
+            v.put("kategori", m.getKategori());
+            v.put("jenis_menu", m.getJenisMenu());
+            v.put("harga", String.valueOf(m.getHarga()));
+            return v;
+        }
+
+        public Menu bentuk(Map<String, String> isi, Menu lama) {
+            Menu m = new Menu();
+            if (lama != null)
+                m.setIdMenu(lama.getIdMenu());
+            m.setNamaMenu(isi.get("nama_menu"));
+            m.setKategori(isi.get("kategori"));
+            m.setJenisMenu(isi.get("jenis_menu"));
+            m.setHarga(Integer.parseInt(isi.get("harga")));
+            return m;
+        }
+
+        public void tambah(Menu m) {
+            dao.tambah(m);
+        }
+
+        public void ubah(Menu m) {
+            dao.ubah(m);
+        }
+
+        public void hapus(Menu m) {
+            dao.hapus(m.getIdMenu());
+        }
+    }
+
+    private <T> JPanel dataPage(String judul, String keterangan, String objek, Sumber<T> sumber,
             String... judulKolom) {
         JTable table = DashboardUI.table(judulKolom);
+        List<T> data = new ArrayList<>();
         JScrollPane scroll = new JScrollPane(table);
         scroll.setBorder(null);
         scroll.getViewport().setBackground(PUTIH);
@@ -164,18 +281,23 @@ public class DashboardAdmin extends JFrame {
         Tombol tambah = new Tombol("+ Tambah " + objek, ORANYE, TEKS);
         Tombol edit = new Tombol("Edit", PUTIH, TEKS);
         Tombol hapus = new Tombol("Hapus", PUTIH, MERAH);
-        tambah.addActionListener(e -> formData(table, db, kolom, null));
+        tambah.addActionListener(e -> formData(table, data, sumber, objek, null));
         edit.addActionListener(e -> {
-            Object id = idTerpilih(table);
-            if (id != null)
-                formData(table, db, kolom, id);
+            T lama = terpilih(table, data);
+            if (lama != null)
+                formData(table, data, sumber, objek, lama);
         });
         hapus.addActionListener(e -> {
-            Object id = idTerpilih(table);
-            if (id != null && JOptionPane.showConfirmDialog(this, "Yakin hapus data ini?", "Konfirmasi",
-                    JOptionPane.YES_NO_OPTION) == JOptionPane.YES_OPTION
-                    && jalankan("DELETE FROM " + db + " WHERE " + kolom[0] + "=?", id))
-                muatData(table, db, kolom);
+            T lama = terpilih(table, data);
+            if (lama != null && JOptionPane.showConfirmDialog(this, "Yakin hapus data ini?", "Konfirmasi",
+                    JOptionPane.YES_NO_OPTION) == JOptionPane.YES_OPTION) {
+                try {
+                    sumber.hapus(lama);
+                    muatData(table, data, sumber);
+                } catch (DaoException ex) {
+                    JOptionPane.showMessageDialog(this, "Gagal menyimpan ke database:\n" + ex.getMessage());
+                }
+            }
         });
 
         JPanel aksi = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
@@ -185,48 +307,40 @@ public class DashboardAdmin extends JFrame {
             aksi.add(Box.createHorizontalStrut(8));
         }
 
-        muatData(table, db, kolom);
+        muatData(table, data, sumber);
         JPanel p = halaman(judul, keterangan, aksi);
         p.add(k, BorderLayout.CENTER);
         return p;
     }
 
-    private Object idTerpilih(JTable table) {
+    private <T> T terpilih(JTable table, List<T> data) {
         int baris = table.getSelectedRow();
         if (baris < 0) {
             JOptionPane.showMessageDialog(this, "Pilih dulu satu baris di tabel.");
             return null;
         }
-        return table.getValueAt(baris, 0);
+        return data.get(baris);
     }
 
-    private void muatData(JTable table, String db, String[] kolom) {
+    private <T> void muatData(JTable table, List<T> data, Sumber<T> sumber) {
         DefaultTableModel model = (DefaultTableModel) table.getModel();
         model.setRowCount(0);
-        String sql = "SELECT " + String.join(",", kolom) + " FROM " + db + " ORDER BY " + kolom[0];
-        try (Connection c = DBConnection.getConnection();
-                PreparedStatement ps = c.prepareStatement(sql);
-                ResultSet rs = ps.executeQuery()) {
-            while (rs.next()) {
-                Object[] isi = new Object[kolom.length];
-                for (int i = 0; i < kolom.length; i++)
-                    isi[i] = rs.getObject(i + 1);
-                model.addRow(isi);
-            }
-        } catch (SQLException e) {
+        data.clear();
+        try {
+            data.addAll(sumber.muat());
+            for (T t : data)
+                model.addRow(sumber.baris(t));
+        } catch (DaoException e) {
             JOptionPane.showMessageDialog(this, "Gagal memuat data:\n" + e.getMessage());
         }
     }
 
-    /** Form tambah (id == null) atau edit, tampil sebagai dialog modern. */
-    private void formData(JTable table, String db, String[] kolom, Object id) {
-        final boolean akun = db.equals("pengguna");
-        final ArrayList<String> daftar = new ArrayList<>(Arrays.asList(kolom).subList(1, kolom.length));
-        if (akun)
-            daftar.add("password");
-
-        final boolean tambah = id == null;
-        final String objek = akun ? "pengguna" : "menu";
+    /** Form tambah (lama == null) atau edit, tampil sebagai dialog modern. */
+    private <T> void formData(JTable table, List<T> data, Sumber<T> sumber, String objekNama, T lama) {
+        final String[] daftar = sumber.field();
+        final boolean tambah = lama == null;
+        final String objek = objekNama.toLowerCase();
+        final Map<String, String> awal = tambah ? new HashMap<>() : sumber.nilai(lama);
 
         JDialog dialog = new JDialog(this, tambah ? "Tambah Data" : "Edit Data", true);
 
@@ -259,19 +373,18 @@ public class DashboardAdmin extends JFrame {
             }
 
             if (!tambah && !n.equals("password")) {
-                Object lama = table.getValueAt(table.getSelectedRow(), Arrays.asList(kolom).indexOf(n));
-                String teks = lama == null ? "" : lama.toString();
+                String teks = awal.get(n) == null ? "" : awal.get(n);
                 if (field instanceof JComboBox)
                     ((JComboBox<?>) field).setSelectedItem(teks);
                 else
                     ((JTextField) field).setText(teks);
             }
 
-            String nama = n.replace('_', ' ');
-            nama = Character.toUpperCase(nama.charAt(0)) + nama.substring(1);
+            String label = n.replace('_', ' ');
+            label = Character.toUpperCase(label.charAt(0)) + label.substring(1);
             if (!tambah && n.equals("password"))
-                nama += " (kosongkan jika tidak diubah)";
-            JLabel l = label(nama, Font.BOLD, 12, ABU);
+                label += " (kosongkan jika tidak diubah)";
+            JLabel l = label(label, Font.BOLD, 12, ABU);
             l.setAlignmentX(Component.LEFT_ALIGNMENT);
             field.setAlignmentX(Component.LEFT_ALIGNMENT);
             field.setMaximumSize(new Dimension(Integer.MAX_VALUE, field.getPreferredSize().height));
@@ -294,14 +407,13 @@ public class DashboardAdmin extends JFrame {
         Tombol simpan = new Tombol(tambah ? "Simpan" : "Simpan Perubahan", ORANYE, TEKS);
         batal.addActionListener(e -> dialog.dispose());
         simpan.addActionListener(e -> {
-            ArrayList<String> disimpan = new ArrayList<>();
-            ArrayList<Object> nilai = new ArrayList<>();
-            for (int i = 0; i < daftar.size(); i++) {
+            Map<String, String> nilai = new HashMap<>();
+            for (int i = 0; i < daftar.length; i++) {
                 JComponent field = input.get(i);
                 String teks = field instanceof JComboBox
                         ? String.valueOf(((JComboBox<?>) field).getSelectedItem()).trim()
                         : ((JTextField) field).getText().trim();
-                String kol = daftar.get(i);
+                String kol = daftar[i];
                 if (teks.isEmpty() && !tambah && kol.equals("password"))
                     continue;
                 if (teks.isEmpty()) {
@@ -314,20 +426,18 @@ public class DashboardAdmin extends JFrame {
                     field.requestFocusInWindow();
                     return;
                 }
-                disimpan.add(kol.equals("password") ? "password_hash" : kol);
-                nilai.add(teks);
+                nilai.put(kol, teks);
             }
-            String sql;
-            if (tambah) {
-                sql = "INSERT INTO " + db + " (" + String.join(",", disimpan) + ") VALUES ("
-                        + String.join(",", Collections.nCopies(disimpan.size(), "?")) + ")";
-            } else {
-                sql = "UPDATE " + db + " SET " + String.join("=?,", disimpan) + "=? WHERE " + kolom[0] + "=?";
-                nilai.add(id);
-            }
-            if (jalankan(sql, nilai.toArray())) {
-                muatData(table, db, kolom);
+            try {
+                T baru = sumber.bentuk(nilai, lama);
+                if (tambah)
+                    sumber.tambah(baru);
+                else
+                    sumber.ubah(baru);
+                muatData(table, data, sumber);
                 dialog.dispose();
+            } catch (DaoException ex) {
+                JOptionPane.showMessageDialog(this, "Gagal menyimpan ke database:\n" + ex.getMessage());
             }
         });
 
@@ -348,18 +458,6 @@ public class DashboardAdmin extends JFrame {
         dialog.setVisible(true);
     }
 
-    private boolean jalankan(String sql, Object... nilai) {
-        try (Connection c = DBConnection.getConnection(); PreparedStatement ps = c.prepareStatement(sql)) {
-            for (int i = 0; i < nilai.length; i++)
-                ps.setObject(i + 1, nilai[i]);
-            ps.executeUpdate();
-            return true;
-        } catch (SQLException e) {
-            JOptionPane.showMessageDialog(this, "Gagal menyimpan ke database:\n" + e.getMessage());
-            return false;
-        }
-    }
-
     private void showPage(String key) {
         layout.show(pages, key);
         navigasi.forEach((k, b) -> b.warna(k.equals(key) ? COKELAT : PUTIH,
@@ -371,7 +469,7 @@ public class DashboardAdmin extends JFrame {
                 JOptionPane.YES_NO_OPTION);
         if (pilih == JOptionPane.YES_OPTION) {
             dispose();
-            new Login.Login().setVisible(true);
+            new Login().setVisible(true);
         }
     }
 

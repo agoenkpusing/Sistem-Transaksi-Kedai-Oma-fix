@@ -1,13 +1,11 @@
-package Login;
+package com.kedaioma.view;
 
-import Database.DBConnection;
-import form.DashboardAdmin;
-import form.DashboardOwner;
-import form.FormTransaksiKedai;
+import com.kedaioma.dao.DaoException;
+import com.kedaioma.dao.PenggunaDao;
+import com.kedaioma.model.Pengguna;
 
 import java.awt.*;
 import java.awt.geom.Path2D;
-import java.sql.*;
 import javax.swing.*;
 import javax.swing.plaf.basic.BasicButtonUI;
 
@@ -22,6 +20,7 @@ public class Login extends JFrame {
     private static final Color ABU = new Color(110, 114, 124);
     private static final Color TEKS = new Color(24, 26, 32);
 
+    private final PenggunaDao penggunaDao = new PenggunaDao();
     private JTextField txtUsername;
     private JPasswordField txtPassword;
     private JButton btnLogin;
@@ -193,53 +192,25 @@ public class Login extends JFrame {
         }
 
         btnLogin.setEnabled(false);
-        try (Connection conn = DBConnection.getConnection();
-                PreparedStatement ps = conn.prepareStatement(
-                        "SELECT * FROM pengguna WHERE username = ? LIMIT 1")) {
-            ps.setString(1, username);
-            try (ResultSet rs = ps.executeQuery()) {
-                if (!rs.next()) {
-                    gagalLogin();
-                    return;
-                }
-                ResultSetMetaData md = rs.getMetaData();
-                String kolomPassword = cariKolom(md, "password", "password_hash");
-                String kolomNama = cariKolom(md, "nama_lengkap", "nama");
-                String kolomPeran = cariKolom(md, "peran", "role");
-                if (kolomPassword == null || kolomPeran == null)
-                    throw new SQLException("Kolom password/password_hash atau peran/role "
-                            + "tidak ditemukan pada tabel pengguna.");
-
-                if (!password.equals(rs.getString(kolomPassword))) {
-                    gagalLogin();
-                    return;
-                }
-                String nama = kolomNama == null ? username : rs.getString(kolomNama);
-                String peran = rs.getString(kolomPeran);
-                if (peran == null) {
-                    JOptionPane.showMessageDialog(this, "Role pengguna pada database masih kosong.",
-                            "Login Gagal", JOptionPane.ERROR_MESSAGE);
-                    return;
-                }
-                bukaDashboard(nama, peran.trim());
+        try {
+            Pengguna pengguna = penggunaDao.cariByUsername(username);
+            if (pengguna == null || !password.equals(pengguna.getPasswordHash())) {
+                gagalLogin();
+                return;
             }
-        } catch (SQLException ex) {
+            if (pengguna.getPeran() == null) {
+                JOptionPane.showMessageDialog(this, "Role pengguna pada database masih kosong.",
+                        "Login Gagal", JOptionPane.ERROR_MESSAGE);
+                return;
+            }
+            bukaDashboard(pengguna);
+        } catch (DaoException ex) {
             JOptionPane.showMessageDialog(this, "Login/database gagal:\n" + ex.getMessage(),
                     "Kesalahan Database", JOptionPane.ERROR_MESSAGE);
             ex.printStackTrace();
         } finally {
             btnLogin.setEnabled(true);
         }
-    }
-
-    private String cariKolom(ResultSetMetaData md, String... namaKolom) throws SQLException {
-        for (int i = 1; i <= md.getColumnCount(); i++) {
-            String label = md.getColumnLabel(i);
-            for (String kandidat : namaKolom)
-                if (label.equalsIgnoreCase(kandidat))
-                    return label;
-        }
-        return null;
     }
 
     private void gagalLogin() {
@@ -249,15 +220,15 @@ public class Login extends JFrame {
         txtPassword.requestFocus();
     }
 
-    private void bukaDashboard(String nama, String peran) {
-        if (peran.equalsIgnoreCase("admin")) {
-            new DashboardAdmin(nama).setVisible(true);
-        } else if (peran.equalsIgnoreCase("pemilik") || peran.equalsIgnoreCase("owner")) {
-            new DashboardOwner(nama).setVisible(true);
-        } else if (peran.equalsIgnoreCase("kasir")) {
-            new FormTransaksiKedai(nama).setVisible(true);
+    private void bukaDashboard(Pengguna pengguna) {
+        if (pengguna.isAdmin()) {
+            new DashboardAdmin(pengguna).setVisible(true);
+        } else if (pengguna.isOwner()) {
+            new DashboardOwner(pengguna).setVisible(true);
+        } else if (pengguna.isKasir()) {
+            new FormTransaksiKedai(pengguna).setVisible(true);
         } else {
-            JOptionPane.showMessageDialog(this, "Role '" + peran + "' belum dikenali.",
+            JOptionPane.showMessageDialog(this, "Role '" + pengguna.getPeran() + "' belum dikenali.",
                     "Hak Akses", JOptionPane.WARNING_MESSAGE);
             return;
         }
